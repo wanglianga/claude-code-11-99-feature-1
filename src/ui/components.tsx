@@ -540,6 +540,22 @@ const RECEIPT_KIND_LABEL: Record<string, string> = {
   room_reopened: '房间',
   clock_advanced: '时钟',
   task_note: '联系任务',
+  // 失散家庭团聚 · 受控交接
+  person_registered: '人员登记',
+  request_registered: '寻找申请',
+  request_approved: '人工核验',
+  request_reviewed: '人工核验',
+  authorization_corrected: '授权更正',
+  authorization_revoked: '授权撤销',
+  voucher_issued: '凭证签发',
+  voucher_revoked: '凭证吊销',
+  voucher_reissued: '凭证补发',
+  handover_completed: '交接完成',
+  dual_review_started: '现场双审',
+  dual_review_rejected: '现场双审',
+  dual_review_conflict: '双审冲突',
+  handover_disputed: '错误交接',
+  incident_resolved: '事故处理',
 };
 
 export function ReceiptsPanel({ receipts }: { receipts: Receipt[] }) {

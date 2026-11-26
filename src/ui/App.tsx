@@ -15,16 +15,20 @@ import {
   RoomCard,
   TasksPanel,
 } from './components';
+import { PublicSearchView, ReuniteView } from './reunite';
 
-const ROLES: Role[] = ['receptionist', 'duty', 'bed_manager'];
+const ROLES: Role[] = ['receptionist', 'duty', 'bed_manager', 'reviewer', 'counter'];
+type View = 'beds' | 'reunite' | 'public';
 
 export default function App() {
   const [client] = useState(() => new WorkerClient());
   const [state, setState] = useState<ShelterState | null>(null);
   const [role, setRole] = useState<Role>(() => {
     const saved = localStorage.getItem('shelter-role');
-    return saved === 'duty' || saved === 'bed_manager' ? saved : 'receptionist';
+    return saved && (ROLES as string[]).includes(saved) ? (saved as Role) : 'receptionist';
   });
+  const [view, setView] = useState<View>('beds');
+  const [staffId, setStaffId] = useState(() => localStorage.getItem('shelter-staff') || 'staff-zhang');
   const [error, setError] = useState<string | null>(null);
   const [draftFor, setDraftFor] = useState<string | null>(null);
   const [leaveFor, setLeaveFor] = useState<string | null>(null);
@@ -89,7 +93,18 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="title">避难所入住与返所工作台</div>
+        <div className="title">避难所工作台</div>
+        <nav className="view-tabs">
+          <button className={view === 'beds' ? 'tab-active' : ''} onClick={() => setView('beds')}>
+            入住与返所
+          </button>
+          <button className={view === 'reunite' ? 'tab-active' : ''} onClick={() => setView('reunite')}>
+            团聚交接
+          </button>
+          <button className={view === 'public' ? 'tab-active' : ''} onClick={() => setView('public')}>
+            公开寻找
+          </button>
+        </nav>
         <label className="role-select">
           当前角色：
           <select
@@ -107,6 +122,24 @@ export default function App() {
             ))}
           </select>
         </label>
+        {role === 'counter' && (
+          <label className="role-select">
+            工作人员：
+            <select
+              value={staffId}
+              onChange={(e) => {
+                setStaffId(e.target.value);
+                localStorage.setItem('shelter-staff', e.target.value);
+              }}
+            >
+              {state.staff.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <span className="clock">演示时间：{fmtDateTime(state.virtualNow)}</span>
         <button onClick={() => void run(newCmd({ type: 'AdvanceClock', toVirtual: state.virtualNow + 15 * 60_000 }))}>
           +15分钟
@@ -133,6 +166,19 @@ export default function App() {
         </div>
       )}
 
+      {view === 'public' && <PublicSearchView state={state} />}
+
+      {view === 'reunite' && (
+        <>
+          <ReuniteView state={state} role={role} staffId={staffId} run={run} />
+          <div className="layout-single">
+            <InvariantsPanel state={state} />
+            <ReceiptsPanel receipts={state.receipts} />
+          </div>
+        </>
+      )}
+
+      {view === 'beds' && (
       <div className="layout">
         <section className="col">
           <h2>房间看板</h2>
@@ -207,6 +253,7 @@ export default function App() {
           <ReceiptsPanel receipts={state.receipts} />
         </section>
       </div>
+      )}
     </div>
   );
 }

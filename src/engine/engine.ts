@@ -1,4 +1,5 @@
 import { fmtDateTime, fmtTime } from './format';
+import { dispatchReunite, reuniteInvariants } from './reunite';
 import { seedState } from './seed';
 import type {
   Assignment,
@@ -7,6 +8,7 @@ import type {
   Command,
   ContactTask,
   Family,
+  InvariantResult,
   PendingConfirmation,
   PromiseStatus,
   ProtectionStrategy,
@@ -17,6 +19,8 @@ import type {
   ShelterState,
 } from './types';
 
+export type { InvariantResult } from './types';
+
 /** 本地模拟适配器的异步确认时延（真实毫秒） */
 export const CHECKIN_DELAY_REAL_MS = 1200;
 export const CHECKOUT_DELAY_REAL_MS = 1500;
@@ -25,6 +29,8 @@ export const ROLE_LABEL: Record<Role, string> = {
   receptionist: '接待员',
   duty: '楼层值班员',
   bed_manager: '床位管理员',
+  reviewer: '团聚审核员',
+  counter: '交接柜台',
 };
 
 export const FAMILY_STATUS_LABEL: Record<Family['status'], string> = {
@@ -63,6 +69,20 @@ const PERMS: Record<Command['type'], Role[] | 'any'> = {
   AdvanceClock: 'any',
   ResetDemo: 'any',
   FinalizeDue: 'any',
+  // 失散家庭团聚 · 受控交接
+  RegisterPerson: ['receptionist'],
+  RegisterRequest: ['receptionist'],
+  ReviewRequest: ['reviewer'],
+  CorrectAuthorization: ['reviewer'],
+  RevokeAuthorization: ['reviewer'],
+  IssueVoucher: ['reviewer'],
+  RevokeVoucher: ['reviewer'],
+  ReissueVoucher: ['reviewer'],
+  RedeemVoucher: ['counter'],
+  StartDualReview: ['counter'],
+  ConfirmDualReview: ['counter'],
+  MarkHandoverError: ['counter', 'reviewer'],
+  ResolveIncident: ['reviewer'],
 };
 
 // ---------------------------------------------------------------------------
@@ -245,13 +265,7 @@ export function promiseIssues(state: ShelterState, p: ReturnPromise): string[] {
   return issues;
 }
 
-export interface InvariantResult {
-  name: string;
-  ok: boolean;
-  detail: string;
-}
-
-/** 全所核对：家庭唯一位置、容量、承诺可兑现、人数口径一致、不自动搬动 */
+/** 全所核对：家庭唯一位置、容量、承诺可兑现、人数口径一致、不自动搬动 + 团聚交接核对 */
 export function checkInvariants(state: ShelterState): InvariantResult[] {
   const results: InvariantResult[] = [];
 
@@ -331,6 +345,9 @@ export function checkInvariants(state: ShelterState): InvariantResult[] {
     detail: moveBad.length ? `异常：${moveBad.join('、')}` : '在住家庭的入住记录与其房间一致，系统不做自动搬动',
   });
 
+  // 失散家庭团聚 · 受控交接核对
+  results.push(...reuniteInvariants(state));
+
   return results;
 }
 
@@ -397,6 +414,32 @@ function summarize(state: ShelterState, cmd: Command): string {
       return '重置演示数据';
     case 'FinalizeDue':
       return '异步确认结算';
+    case 'RegisterPerson':
+      return `登记待团聚人员「${cmd.input.name}」`;
+    case 'RegisterRequest':
+      return `登记寻找申请（${cmd.input.claimantName} 寻找 ${cmd.input.targetName}）`;
+    case 'ReviewRequest':
+      return '人工核验申请';
+    case 'CorrectAuthorization':
+      return '更正领回范围';
+    case 'RevokeAuthorization':
+      return '撤销授权';
+    case 'IssueVoucher':
+      return '签发一次性凭证';
+    case 'RevokeVoucher':
+      return '吊销凭证';
+    case 'ReissueVoucher':
+      return '凭证遗失补发';
+    case 'RedeemVoucher':
+      return '凭证核销交接';
+    case 'StartDualReview':
+      return '发起现场双审';
+    case 'ConfirmDualReview':
+      return '双审第二人确认';
+    case 'MarkHandoverError':
+      return '标记错误交接';
+    case 'ResolveIncident':
+      return '事故处理';
   }
 }
 
@@ -482,8 +525,11 @@ function dispatch(state: ShelterState, cmd: Command, ctx: CmdCtx, R: ReceiptSink
       return hAdvanceClock(state, cmd, R);
     case 'FinalizeDue':
       return hFinalizeDue(state, ctx, R);
+    case 'ResetDemo':
+      return '重置命令不经过此分发'; // ResetDemo 在 applyCommand 入口已拦截
     default:
-      return '未知命令';
+      // 失散家庭团聚 · 受控交接命令
+      return dispatchReunite(state, cmd, R);
   }
 }
 

@@ -1,7 +1,7 @@
 /** 领域模型类型定义：避难所入住与返所工作台 */
 
-/** 操作角色：接待员 / 楼层值班员 / 床位管理员 */
-export type Role = 'receptionist' | 'duty' | 'bed_manager';
+/** 操作角色：接待员 / 楼层值班员 / 床位管理员 / 团聚审核员 / 交接柜台工作人员 */
+export type Role = 'receptionist' | 'duty' | 'bed_manager' | 'reviewer' | 'counter';
 
 /** 家庭当前状态（唯一位置口径） */
 export type FamilyStatus =
@@ -133,6 +133,167 @@ export interface CommandLogEntry {
   receiptIds: string[];
 }
 
+// ---------------------------------------------------------------------------
+// 失散家庭团聚 · 受控交接
+// ---------------------------------------------------------------------------
+
+/** 待团聚人员（失散人员照护名单）状态 */
+export type PersonStatus =
+  | 'in_care' // 现场照护中
+  | 'handed_over' // 已完成交接（移出照护名单）
+  | 'incident'; // 交接事故处理中（既不在照护名单，也不可再被领回）
+
+/** 待团聚人员：登记在照护名单中的失散人员，可关联同行家庭（不影响家庭入住状态） */
+export interface ReunitePerson {
+  id: string;
+  /** 接待编号：公开寻找列表中唯一对外标识 */
+  receptionNo: string;
+  name: string;
+  age: number;
+  /** 同行家庭（该人员的交接不改变家庭其他成员的入住状态） */
+  familyId?: string;
+  note?: string;
+  status: PersonStatus;
+  registeredAt: number;
+}
+
+/** 寻找申请状态：待审核 / 待补材料 / 证据冲突 / 已核准 */
+export type RequestStatus = 'pending' | 'need_more' | 'conflict' | 'approved';
+
+/** 寻找申请：来访者登记寻找失散家人，材料均为虚构示例 */
+export interface SearchRequest {
+  id: string;
+  /** 申请编号 */
+  reqNo: string;
+  claimantName: string;
+  /** 虚构证件号 */
+  claimantIdNo: string;
+  /** 声称关系 */
+  relation: string;
+  targetName: string;
+  targetAge: number;
+  /** 现场提交的材料清单（虚构） */
+  materials: string[];
+  status: RequestStatus;
+  /** 审核备注（补材料要求 / 冲突说明） */
+  reviewNote?: string;
+  createdAt: number;
+  reviewedAt?: number;
+}
+
+export type AuthStatus =
+  | 'active' // 有效
+  | 'revoked' // 已撤销
+  | 'superseded'; // 已被更正后的新授权取代
+
+/** 领回授权：审核员对照现场材料人工确认关系后签发，明确可领回人员范围 */
+export interface ClaimAuthorization {
+  id: string;
+  requestId: string;
+  /** 更正产生新版本，版本号递增 */
+  version: number;
+  claimantName: string;
+  claimantIdNo: string;
+  relation: string;
+  /** 可领回人员范围（人工确认，系统不自动认定） */
+  scope: string[];
+  status: AuthStatus;
+  createdAt: number;
+  revokedAt?: number;
+  revokeReason?: string;
+  /** 更正：指向取代本授权的新授权 */
+  supersededBy?: string;
+  /** 更正：本授权取代的旧授权 */
+  correctionOf?: string;
+  correctionReason?: string;
+}
+
+export type VoucherStatus =
+  | 'issued' // 已签发，有效
+  | 'redeemed' // 已核销（一次性）
+  | 'revoked' // 已吊销（遗失等）
+  | 'superseded'; // 已失效（授权更正/撤销）
+
+/** 一次性交接凭证：预先签发，核销即失效；同一授权最多一个有效凭证 */
+export interface HandoverVoucher {
+  id: string;
+  authorizationId: string;
+  /** 一次性凭证码（凭证本身不证明亲属关系） */
+  code: string;
+  status: VoucherStatus;
+  issuedAt: number;
+  redeemedAt?: number;
+  revokedAt?: number;
+  revokeReason?: string;
+  /** 补发：本凭证取代的旧凭证 */
+  reissueOf?: string;
+}
+
+export type HandoverMethod = 'voucher' | 'dual_review';
+
+export type HandoverStatus =
+  | 'completed' // 已完成
+  | 'disputed' // 被标记为错误交接，事故处理中
+  | 'confirmed' // 事故处理后确认交接无误
+  | 'reversed'; // 事故处理后撤销（人员回到照护名单）
+
+/** 交接记录：柜台记录的实际交接结果 */
+export interface HandoverRecord {
+  id: string;
+  authorizationId: string;
+  method: HandoverMethod;
+  personIds: string[];
+  /** 柜台现场核对的实际领回人 */
+  claimantName: string;
+  /** 参与确认的工作人员（双审为两人） */
+  staffIds: string[];
+  voucherId?: string;
+  dualSessionId?: string;
+  at: number;
+  status: HandoverStatus;
+  incidentId?: string;
+}
+
+/** 现场双审会话：两名工作人员各自确认，不能同一人代签 */
+export interface DualReviewSession {
+  id: string;
+  authorizationId: string;
+  personIds: string[];
+  claimantName: string;
+  /** 第一复核人（工作人员 id） */
+  initiatedBy: string;
+  initiatedAt: number;
+  status: 'waiting_second' | 'completed' | 'cancelled';
+  /** 第二复核人（必须与第一复核人不同） */
+  secondBy?: string;
+  completedAt?: number;
+  handoverId?: string;
+}
+
+/** 交接事故：错误交接进入人工事故处理 */
+export interface Incident {
+  id: string;
+  handoverId: string;
+  reason: string;
+  status: 'open' | 'resolved';
+  createdAt: number;
+  resolution?: 'returned_to_care' | 'confirm_handover';
+  resolvedAt?: number;
+  resolveNote?: string;
+}
+
+/** 交接柜台工作人员（双审需两名不同工作人员各自确认） */
+export interface StaffMember {
+  id: string;
+  name: string;
+}
+
+export interface InvariantResult {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
 export interface ShelterState {
   version: number;
   /** 演示用虚拟时钟（业务时间，如承诺到期的判定依据） */
@@ -146,6 +307,15 @@ export interface ShelterState {
   pending: PendingConfirmation[];
   commandLog: CommandLogEntry[];
   seqCounter: number;
+  /** 失散家庭团聚 · 受控交接 */
+  persons: ReunitePerson[];
+  requests: SearchRequest[];
+  authorizations: ClaimAuthorization[];
+  vouchers: HandoverVoucher[];
+  handovers: HandoverRecord[];
+  dualSessions: DualReviewSession[];
+  incidents: Incident[];
+  staff: StaffMember[];
 }
 
 export type Command =
@@ -162,7 +332,45 @@ export type Command =
   | { type: 'ReopenRoom'; commandId: string; roomId: string }
   | { type: 'AdvanceClock'; commandId: string; toVirtual: number }
   | { type: 'ResetDemo'; commandId: string }
-  | { type: 'FinalizeDue'; commandId: string };
+  | { type: 'FinalizeDue'; commandId: string }
+  // ---- 失散家庭团聚 · 受控交接 ----
+  /** 接待员登记待团聚人员 */
+  | { type: 'RegisterPerson'; commandId: string; input: { name: string; age: number; familyId?: string; note?: string } }
+  /** 接待员登记寻找申请 */
+  | {
+      type: 'RegisterRequest';
+      commandId: string;
+      input: { claimantName: string; claimantIdNo: string; relation: string; targetName: string; targetAge: number; materials: string[] };
+    }
+  /** 审核员人工核验：核准（指定可领回范围）/ 要求补材料 / 标记证据冲突 */
+  | {
+      type: 'ReviewRequest';
+      commandId: string;
+      requestId: string;
+      decision: 'approve' | 'need_more' | 'conflict';
+      personIds?: string[];
+      note?: string;
+    }
+  /** 审核员更正领回范围：旧授权与旧凭证立即失效，生成新版本授权 */
+  | { type: 'CorrectAuthorization'; commandId: string; authorizationId: string; personIds: string[]; reason: string }
+  /** 审核员撤销授权：未交接者仍有人照护，已交接者不受影响 */
+  | { type: 'RevokeAuthorization'; commandId: string; authorizationId: string; reason: string }
+  /** 审核员签发一次性交接凭证（同一授权最多一个有效凭证） */
+  | { type: 'IssueVoucher'; commandId: string; authorizationId: string }
+  /** 审核员吊销凭证（遗失等） */
+  | { type: 'RevokeVoucher'; commandId: string; voucherId: string; reason: string }
+  /** 审核员遗失补发：同事务内吊销旧凭证并签发新凭证，不会同时存在两个可用副本 */
+  | { type: 'ReissueVoucher'; commandId: string; voucherId: string; reason: string }
+  /** 柜台：凭证核销交接（核对实际领回人，凭证一次性） */
+  | { type: 'RedeemVoucher'; commandId: string; voucherCode: string; personIds: string[]; claimantName: string; staffId: string }
+  /** 柜台：发起现场双审（第一复核人确认） */
+  | { type: 'StartDualReview'; commandId: string; authorizationId: string; personIds: string[]; claimantName: string; staffId: string }
+  /** 柜台：第二复核人确认（必须与第一复核人不同）；approve=false 表示复核不通过 */
+  | { type: 'ConfirmDualReview'; commandId: string; sessionId: string; staffId: string; approve: boolean }
+  /** 柜台/审核员：标记错误交接 → 进入人工事故处理 */
+  | { type: 'MarkHandoverError'; commandId: string; handoverId: string; reason: string }
+  /** 审核员：事故处理（人员寻回恢复照护 / 确认交接无误） */
+  | { type: 'ResolveIncident'; commandId: string; incidentId: string; resolution: 'returned_to_care' | 'confirm_handover'; note: string };
 
 export interface CmdCtx {
   role: Role;
